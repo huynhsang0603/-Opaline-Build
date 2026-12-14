@@ -71,7 +71,7 @@ async function resolveHighestM3u8(masterUrl, customOrigin = "") {
       "User-Agent": API_HEADERS["User-Agent"],
       "Accept": "*/*"
     };
-    if (customOrigin) fetchHeaders["Referer"] = `${customOrigin}/`;
+    if (customOrigin) fetchHeaders["Origin"] = customOrigin;
 
     const res = await fetch(masterUrl, {
       headers: fetchHeaders,
@@ -577,105 +577,58 @@ async function getMeta(id, mediaType) {
   }
 }
 
-async function extractM3u8FromEmbedHtml(embedUrl) {
-  if (!embedUrl || !embedUrl.startsWith("http")) return "";
-  if (embedUrl.includes("/video/")) {
-    return embedUrl.replace("/video/", "/stream/").replace(/\/$/, "") + "/master.m3u8";
-  }
-  try {
-    const originHost = new URL(embedUrl).origin;
-    const res = await fetch(embedUrl, {
-      headers: {
-        "User-Agent": API_HEADERS["User-Agent"],
-        "Referer": "https://vsmov.com",
-        "Origin": originHost
-      },
-      cf: { cacheTtl: 1800, cacheEverything: true }
-    });
-    if (!res.ok) return "";
-    const html = (await res.text()).replace(/\\\//g, "/");
-    const matches = html.match(/https?:\/\/[^"'\s<>\\]+\.(?:m3u8|mp4)(?:\?[^"'\s<>\\]*)?/gi) || [];
-    if (matches.length === 0) return "";
-
-    return (
-      matches.find((u) => /1080|fhd|master|index/i.test(u)) ||
-      matches[0]
-    );
-  } catch (_) {
-    return "";
-  }
-}
-
 async function extractStreamsFromDetail(detail, sourceLabel, epTarget, workerOrigin) {
-  if (!detail || !Array.isArray(detail.episodes) || detail.episodes.length === 0) return [];
+  if (!detail || !detail.episodes || detail.episodes.length === 0) return [];
 
   const movieName = (detail.movie && detail.movie.name) || sourceLabel;
-  const qualityLabel = (detail.movie && detail.movie.quality) || "1080p";
-  const episodes = detail.episodes;
+  const qualityLabel = (detail.movie && detail.movie.quality) || "FHD";
+  const episodes = Array.isArray(detail.episodes) ? detail.episodes : [];
   const isVsmov = sourceLabel === "VSMOV";
 
   const matchedServers = [];
   for (const server of episodes) {
     const serverName = server.server_name || "Vietsub";
-    const serverData = Array.isArray(server.server_data) ? server.server_data : [];
+    const serverData = server.server_data || [];
     const targetEp = serverData.find((e) => {
       const label = String(e.name || "").trim().toLowerCase();
       const cleanEpNum = parseInt(label.replace(/\D/g, ""), 10);
       if (!isNaN(cleanEpNum) && cleanEpNum === epTarget) return true;
-      if (epTarget === 1 && ["full", "hd", "fhd", "tập 1", "tập 01", "1"].includes(label)) return true;
+      if (epTarget === 1 && ["full", "hd", "fhd", "tập 1", "tập 01"].includes(label)) return true;
       return false;
     });
 
     if (!targetEp) continue;
 
-    const directM3u8 = String(targetEp.link_m3u8 || "").trim();
-    const embedUrl = String(targetEp.link_embed || "").trim();
+    let streamLink = targetEp.link_m3u8 || "";
+    const embedUrl = targetEp.link_embed || "";
     let customOrigin = "";
 
-    if (embedUrl.startsWith("http")) {
-      try {
-        customOrigin = new URL(embedUrl).origin;
-      } catch (_) {}
+    if (!streamLink && embedUrl.includes("/video/")) {
+      streamLink = embedUrl.replace("/video/", "/stream/") + "/master.m3u8";
+      customOrigin = embedUrl.split("/video/")[0];
+    } else if (!streamLink && embedUrl.startsWith("http")) {
+      streamLink = embedUrl;
     }
 
-    if (directM3u8.startsWith("http") || embedUrl.startsWith("http")) {
-      matchedServers.push({ serverName, targetEp, directM3u8, embedUrl, customOrigin });
+    if (streamLink && streamLink.startsWith("http")) {
+      matchedServers.push({ serverName, targetEp, streamLink, customOrigin });
     }
   }
 
   const resolvedList = await Promise.all(
-    matchedServers.map(async ({ serverName, targetEp, directM3u8, embedUrl, customOrigin }) => {
-      try {
-        let streamLink = directM3u8;
-
-        if (!streamLink && embedUrl) {
-          streamLink = await extractM3u8FromEmbedHtml(embedUrl);
-        }
-        if (!streamLink || !streamLink.startsWith("http")) return null;
-
-        const isM3u8 = streamLink.includes(".m3u8");
+    matchedServers.map(async ({ serverName, targetEp, streamLink, customOrigin }) => {
+      const isM3u8 = streamLink.includes(".m3u8");
       const bestStream = isM3u8
+        ? await resolveHighestM3u8(streamLink, customOrigin)
+        : { url: streamLink, resolution: qualityLabel };
 
-          ? await resolveHighestM3u8(streamLink, customOrigin)
-          : { url: streamLink, resolution: isVsmov ? "1080p" : qualityLabel };
-
-        let finalUrl = bestStream.url;
-        let originParam = customOrigin;
-        if (!originParam) {
-          try {
-            originParam = new URL(finalUrl).origin;
-          } catch (_) {
-            originParam = "https://vsmov.com";
-          }
-        }
-if (isVsmov && finalUrl.includes(".m3u8") && workerOrigin) {
-  finalUrl = `${workerOrigin}/m3u8?u=${encodeURIComponent(finalUrl)}&o=${encodeURIComponent(originParam)}`;
-}
-
-        return { serverName, targetEp, finalUrl, resolution: bestStream.resolution, originParam };
-      } catch (_) {
-        return null;
+      let finalUrl = bestStream.url;
+      if (isVsmov && finalUrl.includes(".m3u8") && workerOrigin) {
+        const originParam = customOrigin || new URL(finalUrl).origin;
+        finalUrl = `${workerOrigin}/m3u8?u=${encodeURIComponent(finalUrl)}&o=${encodeURIComponent(originParam)}`;
       }
+
+      return { serverName, targetEp, finalUrl, resolution: bestStream.resolution };
     })
   );
 
@@ -684,9 +637,7 @@ if (isVsmov && finalUrl.includes(".m3u8") && workerOrigin) {
   let vsStream = null;
   const extraStreams = [];
 
-  for (const item of resolvedList) {
-    if (!item) continue;
-    const { serverName, targetEp, finalUrl, resolution, originParam } = item;
+  for (const { serverName, targetEp, finalUrl, resolution } of resolvedList) {
     const isLT = /lồng tiếng|long tieng/i.test(serverName);
     const isTM = /thuyết minh|thuyet minh/i.test(serverName);
     const audioLabel = isLT ? "Lồng Tiếng" : isTM ? "Thuyết Minh" : "Vietsub";
@@ -694,15 +645,12 @@ if (isVsmov && finalUrl.includes(".m3u8") && workerOrigin) {
     const groupTag = isLT ? `${prefixLower}-lt` : isTM ? `${prefixLower}-tm` : `${prefixLower}-vs`;
     const resTag = resolution || qualityLabel;
 
-    
-      const streamObj = {
-  name: `${sourceLabel} - ${audioLabel} (${resTag})`,
-  title: `${movieName} - ${targetEp.name} (${serverName}) [${resTag}]`,
-  url: finalUrl,
-  behaviorHints: {
-    bingeGroup: groupTag
-  }
-};
+    const streamObj = {
+      name: `${sourceLabel} - ${audioLabel} (${resTag})`,
+      title: `${movieName} - ${targetEp.name} (${serverName}) [${resTag}]`,
+      url: finalUrl,
+      behaviorHints: { bingeGroup: groupTag }
+    };
 
     if (isLT && !ltStream) ltStream = streamObj;
     else if (isTM && !tmStream) tmStream = streamObj;
@@ -717,7 +665,6 @@ if (isVsmov && finalUrl.includes(".m3u8") && workerOrigin) {
   result.push(...extraStreams);
   return result;
 }
-
 //PHẦN 4A: Hàm ghép luồng phát song song KKPhim & VSMOV
 async function getStreams(tmdbId, mediaType, workerOrigin) {
   try {
@@ -830,7 +777,7 @@ export default {
     const path = decodeURIComponent(url.pathname);
 
     try {
-            if (path === "/m3u8") {
+      if (path === "/m3u8") {
         const targetUrl = url.searchParams.get("u") || "";
         if (!targetUrl) return new Response("", { status: 400 });
         const refOrigin = url.searchParams.get("o") || new URL(targetUrl).origin;
@@ -838,11 +785,9 @@ export default {
           headers: {
             "User-Agent": API_HEADERS["User-Agent"],
             "Accept": "*/*",
-            "Referer": `${refOrigin}/`,
             "Origin": refOrigin
           }
         });
-
         const contentType = res.headers.get("Content-Type") || "";
         if (targetUrl.includes(".m3u8") || contentType.includes("mpegurl")) {
           const m3u8Text = await res.text();
@@ -856,10 +801,7 @@ export default {
               : trimmed.startsWith("/")
                 ? originUrl + trimmed
                 : baseUrl + trimmed;
-            return absLine.includes(".m3u8")
-  ? `${url.origin}/m3u8?u=${encodeURIComponent(absLine)}&o=${encodeURIComponent(refOrigin)}`
-  : absLine;
-
+            return `${url.origin}/m3u8?u=${encodeURIComponent(absLine)}&o=${encodeURIComponent(refOrigin)}`;
           });
           return new Response(lines.join("\n"), {
             headers: {
