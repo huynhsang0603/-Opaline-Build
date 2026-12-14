@@ -71,7 +71,7 @@ async function resolveHighestM3u8(masterUrl, customOrigin = "") {
       "User-Agent": API_HEADERS["User-Agent"],
       "Accept": "*/*"
     };
-    if (customOrigin) fetchHeaders["Origin"] = customOrigin;
+    if (customOrigin) fetchHeaders["Referer"] = `${customOrigin}/`;
 
     const res = await fetch(masterUrl, {
       headers: fetchHeaders,
@@ -654,7 +654,8 @@ async function extractStreamsFromDetail(detail, sourceLabel, epTarget, workerOri
         if (!streamLink || !streamLink.startsWith("http")) return null;
 
         const isM3u8 = streamLink.includes(".m3u8");
-        const bestStream = (!isVsmov && isM3u8)
+      const bestStream = isM3u8
+
           ? await resolveHighestM3u8(streamLink, customOrigin)
           : { url: streamLink, resolution: isVsmov ? "1080p" : qualityLabel };
 
@@ -667,10 +668,9 @@ async function extractStreamsFromDetail(detail, sourceLabel, epTarget, workerOri
             originParam = "https://vsmov.com";
           }
         }
-
-        if (isVsmov && finalUrl.includes(".m3u8") && workerOrigin) {
-          finalUrl = `${workerOrigin}/m3u8?u=${encodeURIComponent(finalUrl)}&o=${encodeURIComponent(originParam)}`;
-        }
+if (isVsmov && finalUrl.includes(".m3u8") && workerOrigin) {
+  finalUrl = `${workerOrigin}/m3u8?u=${encodeURIComponent(finalUrl)}&o=${encodeURIComponent(originParam)}`;
+}
 
         return { serverName, targetEp, finalUrl, resolution: bestStream.resolution, originParam };
       } catch (_) {
@@ -694,24 +694,15 @@ async function extractStreamsFromDetail(detail, sourceLabel, epTarget, workerOri
     const groupTag = isLT ? `${prefixLower}-lt` : isTM ? `${prefixLower}-tm` : `${prefixLower}-vs`;
     const resTag = resolution || qualityLabel;
 
-    const streamObj = {
-      name: `${sourceLabel} - ${audioLabel} (${resTag})`,
-      title: `${movieName} - ${targetEp.name} (${serverName}) [${resTag}]`,
-      url: finalUrl,
-      behaviorHints: {
-        bingeGroup: groupTag,
-        ...(isVsmov ? {
-          notWebReady: true,
-          proxyHeaders: {
-            request: {
-              "User-Agent": API_HEADERS["User-Agent"],
-              "Referer": `${originParam}/`,
-              "Origin": originParam
-            }
-          }
-        } : {})
-      }
-    };
+    
+      const streamObj = {
+  name: `${sourceLabel} - ${audioLabel} (${resTag})`,
+  title: `${movieName} - ${targetEp.name} (${serverName}) [${resTag}]`,
+  url: finalUrl,
+  behaviorHints: {
+    bingeGroup: groupTag
+  }
+};
 
     if (isLT && !ltStream) ltStream = streamObj;
     else if (isTM && !tmStream) tmStream = streamObj;
