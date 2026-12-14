@@ -72,6 +72,8 @@ async function resolveHighestM3u8(masterUrl, customOrigin = "") {
       "Accept": "*/*"
     };
     if (customOrigin) fetchHeaders["Origin"] = customOrigin;
+if (customOrigin) fetchHeaders["Referer"] = `${customOrigin}/`;
+
 
     const res = await fetch(masterUrl, {
       headers: fetchHeaders,
@@ -786,6 +788,9 @@ export default {
             "User-Agent": API_HEADERS["User-Agent"],
             "Accept": "*/*",
             "Origin": refOrigin
+            "Origin": refOrigin,
+"Referer": `${refOrigin}/`
+
           }
         });
         const contentType = res.headers.get("Content-Type") || "";
@@ -801,7 +806,10 @@ export default {
               : trimmed.startsWith("/")
                 ? originUrl + trimmed
                 : baseUrl + trimmed;
-            return `${url.origin}/m3u8?u=${encodeURIComponent(absLine)}&o=${encodeURIComponent(refOrigin)}`;
+            return absLine.includes(".m3u8")
+  ? `${url.origin}/m3u8?u=${encodeURIComponent(absLine)}&o=${encodeURIComponent(refOrigin)}`
+  : absLine;
+
           });
           return new Response(lines.join("\n"), {
             headers: {
