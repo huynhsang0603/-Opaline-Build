@@ -71,7 +71,11 @@ async function resolveHighestM3u8(masterUrl, customOrigin = "") {
       "User-Agent": API_HEADERS["User-Agent"],
       "Accept": "*/*"
     };
-    if (customOrigin) fetchHeaders["Origin"] = customOrigin;
+    if (originVal) {
+  hdrObj["Origin"] = originVal;
+  hdrObj["Referer"] = originVal + "/";
+}
+
 
     const res = await fetch(masterUrl, {
       headers: fetchHeaders,
@@ -853,6 +857,12 @@ async function getStreams(tmdbId, mediaType, workerOrigin) {
   }
 }
 //PHẦN 4B: Proxy /m3u8 cho VSMOV & Router chính
+export default {
+  async fetch(req) {
+    const u = new URL(req.url), p = u.pathname;
+    try {
+      if (req.method === "OPTIONS") return new Response(null, { headers: CORS_HEADERS });
+
 if (path === "/m3u8") {
   const targetUrl = url.searchParams.get("u") || "";
   if (!targetUrl) return new Response("Missing url", { status: 400, headers: CORS_HEADERS });
