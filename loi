@@ -735,7 +735,7 @@ async function extractStreamsFromDetail(detail, sourceLabel, epTarget, workerOri
     else if (isTM && !tmStream) tmStream = streamObj;
     else if (!isLT && !isTM && !vsStream) vsStream = streamObj;
     else extraStreams.push(streamObj);
-
+      }
    
 
   const result = [];
