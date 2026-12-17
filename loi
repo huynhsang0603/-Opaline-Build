@@ -71,9 +71,10 @@ async function resolveHighestM3u8(masterUrl, customOrigin = "") {
       "User-Agent": API_HEADERS["User-Agent"],
       "Accept": "*/*"
     };
-    if (originVal) {
-  hdrObj["Origin"] = originVal;
-  hdrObj["Referer"] = originVal + "/";
+    // ✅ SỬA LẠI THÀNH:
+if (customOrigin) {
+  fetchHeaders["Origin"] = customOrigin;
+  fetchHeaders["Referer"] = customOrigin + "/";
 }
 
 
@@ -723,7 +724,8 @@ async function extractStreamsFromDetail(detail, sourceLabel, epTarget, workerOri
     const streamObj = {
       name: `${sourceLabel} - ${audioLabel} (${resTag})`,
       title: `${movieName} - ${targetEp.name} (${serverName}) [${resTag}]`,
-      url: finalUrl,
+          url: isVsmov ? `${workerOrigin}/m3u8?u=${encodeURIComponent(finalUrl)}&o=${encodeURIComponent(originHdr)}` : finalUrl,
+
       headers: reqHeaders,
       subtitles: subtitles && subtitles.length > 0 ? subtitles : undefined,
       behaviorHints: hints
@@ -734,20 +736,7 @@ async function extractStreamsFromDetail(detail, sourceLabel, epTarget, workerOri
     else if (!isLT && !isTM && !vsStream) vsStream = streamObj;
     else extraStreams.push(streamObj);
 
-    // 2. Thêm luồng Auto/720p dự phòng (Chống khựng đứng khi mạng yếu hoặc server VSMOV bóp băng thông)
-        // 2. Thêm luồng Auto/720p dự phòng (Chống khựng đứng khi mạng yếu hoặc server VSMOV bóp băng thông)
-    if (isVsmov && masterUrl && masterUrl !== finalUrl) {
-      extraStreams.push({
-        name: `${sourceLabel} - ${audioLabel} (Auto/720p)`,
-        title: `${movieName} - ${targetEp.name} (${serverName}) [Chống khựng]`,
-        url: masterUrl,
-        headers: reqHeaders,
-        subtitles: subtitles && subtitles.length > 0 ? subtitles : undefined,
-        behaviorHints: { ...hints, bingeGroup: `${groupTag}-auto` }
-      });
-    }
-  }
-
+   
 
   const result = [];
   if (ltStream) result.push(ltStream);
@@ -859,7 +848,8 @@ async function getStreams(tmdbId, mediaType, workerOrigin) {
 //PHẦN 4B: Proxy /m3u8 cho VSMOV & Router chính
 export default {
   async fetch(req) {
-    const u = new URL(req.url), p = u.pathname;
+    const url = new URL(req.url);
+    const path = url.pathname;
     try {
       if (req.method === "OPTIONS") return new Response(null, { headers: CORS_HEADERS });
 
@@ -911,10 +901,11 @@ if (path === "/m3u8") {
 
       const oParam = customOrigin ? `&o=${encodeURIComponent(customOrigin)}` : "";
       cleanLines.push(
-        absLine.includes(".m3u8")
-          ? `${url.origin}/m3u8?u=${encodeURIComponent(absLine)}${oParam}`
-          : absLine
-      );
+  (absLine.includes(".m3u8") || customOrigin)
+    ? `${url.origin}/m3u8?u=${encodeURIComponent(absLine)}${oParam}`
+    : absLine
+);
+
     }
 
     return new Response(cleanLines.join("\n"), {
