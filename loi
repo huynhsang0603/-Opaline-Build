@@ -845,7 +845,7 @@ async function getStreams(tmdbId, mediaType, workerOrigin) {
     return [];
   }
 }
-//PHẦN 4B: Proxy /m3u8 cho VSMOV & Router chính
+// PHẦN 4B: Proxy /m3u8 cho VSMOV & Router chính
 export default {
   async fetch(req) {
     const url = new URL(req.url);
@@ -914,24 +914,28 @@ if (path === "/m3u8") {
         "Access-Control-Allow-Origin": "*"
       }
     });
+ 
+
+        return new Response(res.body, {
+        headers: {
+          "Content-Type": contentType || "video/mp2t",
+          "Access-Control-Allow-Origin": "*",
+          "Cache-Control": "public, max-age=86400"
+        }
+      });
   }
 
-  return new Response(res.body, {
-    headers: {
-      "Content-Type": contentType || "video/mp2t",
-      "Access-Control-Allow-Origin": "*",
-      "Cache-Control": "public, max-age=86400"
+
+    const MANIFEST = getManifest(); // <-- THÊM DÒNG KHAI BÁO NÀY Ở DÒNG 905
+
+    if (path === "/" || path === "/manifest.json") {
+      const cleanManifest = {
+        ...MANIFEST,
+        catalogs: MANIFEST.catalogs.map(({ url, ...rest }) => rest)
+      };
+      return jsonResponse(cleanManifest);
     }
-  });
 
-
-      if (path === "/" || path === "/manifest.json") {
-        const cleanManifest = {
-          ...MANIFEST,
-          catalogs: MANIFEST.catalogs.map(({ url, ...rest }) => rest)
-        };
-        return jsonResponse(cleanManifest);
-      }
 
       if (path.startsWith("/catalog/")) {
         const parts = path.replace(".json", "").split("/");
