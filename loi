@@ -65,30 +65,46 @@ function fixImageUrl(url, cdnDomain = "https://phimimg.com") {
 }
 
 async function resolveHighestM3u8(masterUrl, customOrigin = "") {
-  if (!masterUrl || !masterUrl.startsWith("http")) return { url: masterUrl, resolution: "" };
+  if (!masterUrl || !masterUrl.startsWith("http")) return { url: masterUrl, resolution: "", subtitles: [] };
   try {
     const fetchHeaders = {
       "User-Agent": API_HEADERS["User-Agent"],
       "Accept": "*/*"
     };
-    if (customOrigin) fetchHeaders["Origin"] = customOrigin;
+    if (customOrigin) {
+      fetchHeaders["Origin"] = customOrigin;
+      fetchHeaders["Referer"] = customOrigin.endsWith("/") ? customOrigin : customOrigin + "/";
+    }
 
     const res = await fetch(masterUrl, {
       headers: fetchHeaders,
       cf: { cacheTtl: 1800, cacheEverything: true }
     });
-    if (!res.ok) return { url: masterUrl, resolution: "" };
+    if (!res.ok) return { url: masterUrl, resolution: "", subtitles: [] };
 
     const text = await res.text();
-    if (!text.includes("#EXT-X-STREAM-INF")) return { url: masterUrl, resolution: "" };
+    if (!text.includes("#EXT-X-STREAM-INF")) return { url: masterUrl, resolution: "", subtitles: [] };
 
     const lines = text.split(/\r?\n/);
     let bestUrl = masterUrl;
     let maxScore = -1;
     let bestResLabel = "";
+    const m3u8Subs = [];
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i].trim();
+
+      if (line.startsWith("#EXT-X-MEDIA") && line.includes("TYPE=SUBTITLES")) {
+        const uriMatch = line.match(/URI="([^"]+)"/i);
+        const langMatch = line.match(/LANGUAGE="([^"]+)"/i);
+        if (uriMatch) {
+          m3u8Subs.push({
+            url: new URL(uriMatch[1], masterUrl).href,
+            lang: langMatch ? langMatch[1] : "vie"
+          });
+        }
+      }
+
       if (line.startsWith("#EXT-X-STREAM-INF")) {
         const resMatch = line.match(/RESOLUTION=(\d+)x(\d+)/i);
         const nameMatch = line.match(/NAME="([^"]+)"/i);
@@ -122,9 +138,10 @@ async function resolveHighestM3u8(masterUrl, customOrigin = "") {
         }
       }
     }
-    return { url: bestUrl, resolution: bestResLabel };
+
+    return { url: bestUrl, resolution: bestResLabel, subtitles: m3u8Subs };
   } catch (e) {
-    return { url: masterUrl, resolution: "" };
+    return { url: masterUrl, resolution: "", subtitles: [] };
   }
 }
 
@@ -134,10 +151,13 @@ async function extractVsmovSubtitles(embedUrl, workerOrigin = "") {
   try {
     const originHost = new URL(embedUrl).origin;
     const res = await fetch(embedUrl, {
+      
       headers: {
-        "User-Agent": API_HEADERS["User-Agent"],
-        "Referer": "https://vsmov.com",
-        "Origin": "https://vsmov.com"
+  "User-Agent": API_HEADERS["User-Agent"],
+  "Referer": originHost + "/",
+  "Origin": originHost
+
+
       },
       cf: { cacheTtl: 1800, cacheEverything: true }
     });
@@ -675,7 +695,7 @@ async function extractStreamsFromDetail(detail, sourceLabel, epTarget, workerOri
   }
 
 
-       const resolvedList = await Promise.all(
+         const resolvedList = await Promise.all(
     matchedServers.map(async ({ serverName, targetEp, streamLink, embedUrl, customOrigin }) => {
       const isM3u8 = streamLink.includes(".m3u8");
       const [bestStream, subtitles] = await Promise.all([
@@ -684,6 +704,12 @@ async function extractStreamsFromDetail(detail, sourceLabel, epTarget, workerOri
       ]);
 
       const originHdr = customOrigin || (bestStream.url.startsWith("http") ? new URL(bestStream.url).origin : "https://vsmov.com");
+      const extraSubs = (bestStream.subtitles || []).map((s, idx) => ({
+        id: `m3u8-sub-${idx + 1}`,
+        url: workerOrigin ? `${workerOrigin}/m3u8?u=${encodeURIComponent(s.url)}&o=${encodeURIComponent(originHdr)}` : s.url,
+        lang: s.lang
+      }));
+      const allSubs = [...extraSubs, ...subtitles];
 
       return {
         serverName,
@@ -692,10 +718,11 @@ async function extractStreamsFromDetail(detail, sourceLabel, epTarget, workerOri
         finalUrl: bestStream.url,
         resolution: bestStream.resolution,
         originHdr,
-        subtitles
+        subtitles: allSubs
       };
     })
   );
+
 
   let ltStream = null;
   let tmStream = null;
