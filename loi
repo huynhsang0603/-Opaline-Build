@@ -649,40 +649,38 @@ async function extractStreamsFromDetail(detail, sourceLabel, epTarget, workerOri
       return false;
     });
 
-    if (!targetEp) continue;
+        if (!targetEp) continue;
 
-       
     let streamLink = targetEp.link_m3u8 || "";
-    const embedUrl = targetEp.link_embed || "";
+    let embedUrl = targetEp.link_embed || "";
     let customOrigin = "";
 
-    if (isVsmov && embedUrl.includes("/video/")) {
-      streamLink = embedUrl.replace("/video/", "/stream/") + "/master.m3u8";
-      customOrigin = embedUrl.split("/video/")[0];
+    if (isVsmov) {
+      if (!embedUrl && streamLink.includes("/stream/")) {
+        embedUrl = streamLink.replace("/stream/", "/video/").replace(/\/master\.m3u8.*$/, "");
+      }
+      if (embedUrl.includes("/video/")) {
+        streamLink = embedUrl.replace("/video/", "/stream/") + "/master.m3u8";
+        customOrigin = embedUrl.split("/video/")[0];
+      } else if (!streamLink && embedUrl.startsWith("http")) {
+        streamLink = embedUrl;
+      }
     } else if (!streamLink && embedUrl.startsWith("http")) {
       streamLink = embedUrl;
     }
 
-    if (!streamLink && embedUrl.includes("/video/")) {
-      streamLink = embedUrl.replace("/video/", "/stream/") + "/master.m3u8";
-      customOrigin = embedUrl.split("/video/")[0];
-    } else if (!streamLink && embedUrl.startsWith("http")) {
-      streamLink = embedUrl;
-    }
-
-        if (streamLink && streamLink.startsWith("http")) {
+    if (streamLink && streamLink.startsWith("http")) {
       matchedServers.push({ serverName, targetEp, streamLink, embedUrl, customOrigin });
     }
-
   }
-  
+
 
        const resolvedList = await Promise.all(
     matchedServers.map(async ({ serverName, targetEp, streamLink, embedUrl, customOrigin }) => {
       const isM3u8 = streamLink.includes(".m3u8");
       const [bestStream, subtitles] = await Promise.all([
         isM3u8 ? resolveHighestM3u8(streamLink, customOrigin) : Promise.resolve({ url: streamLink, resolution: qualityLabel }),
-        isVsmov && embedUrl ? extractVsmovSubtitles(embedUrl) : Promise.resolve([])
+        isVsmov && embedUrl ? extractVsmovSubtitles(embedUrl, workerOrigin) : Promise.resolve([])
       ]);
 
       const originHdr = customOrigin || (bestStream.url.startsWith("http") ? new URL(bestStream.url).origin : "https://vsmov.com");
