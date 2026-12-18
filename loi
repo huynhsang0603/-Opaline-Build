@@ -71,12 +71,7 @@ async function resolveHighestM3u8(masterUrl, customOrigin = "") {
       "User-Agent": API_HEADERS["User-Agent"],
       "Accept": "*/*"
     };
-    // ✅ SỬA LẠI THÀNH:
-if (customOrigin) {
-  fetchHeaders["Origin"] = customOrigin;
-  fetchHeaders["Referer"] = customOrigin + "/";
-}
-
+    if (customOrigin) fetchHeaders["Origin"] = customOrigin;
 
     const res = await fetch(masterUrl, {
       headers: fetchHeaders,
@@ -667,8 +662,16 @@ async function extractStreamsFromDetail(detail, sourceLabel, epTarget, workerOri
     }
 
   }
+  const hdrs = isVsmov ? { "User-Agent": API_HEADERS["User-Agent"], "Referer": originHdr + "/", "Origin": originHdr } : undefined;
+const streamItem = {
+  name: `${sourceLabel} - ${audioLabel} (${resTag})`,
+  url: isVsmov ? `${workerOrigin}/m3u8?u=${encodeURIComponent(finalUrl)}&o=${encodeURIComponent(originHdr)}` : finalUrl,
+  headers: hdrs,
+  behaviorHints: isVsmov ? { bingeGroup: groupTag, notWebReady: true, proxyHeaders: { request: hdrs } } : { bingeGroup: groupTag }
+};
 
-     const resolvedList = await Promise.all(
+
+       const resolvedList = await Promise.all(
     matchedServers.map(async ({ serverName, targetEp, streamLink, embedUrl, customOrigin }) => {
       const isM3u8 = streamLink.includes(".m3u8");
       const [bestStream, subtitles] = await Promise.all([
@@ -689,7 +692,6 @@ async function extractStreamsFromDetail(detail, sourceLabel, epTarget, workerOri
       };
     })
   );
-
 
   let ltStream = null;
   let tmStream = null;
@@ -720,16 +722,15 @@ async function extractStreamsFromDetail(detail, sourceLabel, epTarget, workerOri
         }
       : { bingeGroup: groupTag };
 
-    // 1. Luồng chất lượng cao nhất (1080p)
     const streamObj = {
       name: `${sourceLabel} - ${audioLabel} (${resTag})`,
       title: `${movieName} - ${targetEp.name} (${serverName}) [${resTag}]`,
-          url: isVsmov ? `${workerOrigin}/m3u8?u=${encodeURIComponent(finalUrl)}&o=${encodeURIComponent(originHdr)}` : finalUrl,
-
+      url: isVsmov ? `${workerOrigin}/m3u8?u=${encodeURIComponent(finalUrl)}&o=${encodeURIComponent(originHdr)}` : finalUrl,
       headers: reqHeaders,
       subtitles: subtitles && subtitles.length > 0 ? subtitles : undefined,
       behaviorHints: hints
     };
+
 
     if (isLT && !ltStream) ltStream = streamObj;
     else if (isTM && !tmStream) tmStream = streamObj;
@@ -748,7 +749,8 @@ async function extractStreamsFromDetail(detail, sourceLabel, epTarget, workerOri
 //PHẦN 4A: Hàm ghép luồng phát song song KKPhim & VSMOV
 async function getStreams(tmdbId, mediaType, workerOrigin) {
   try {
-    let rawId = String(tmdbId || "").trim();
+    let rawId = decodeURIComponent(String(tmdbId || "").trim());
+
     let type = mediaType;
     let epTarget = 1;
 
@@ -847,94 +849,70 @@ async function getStreams(tmdbId, mediaType, workerOrigin) {
 }
 // PHẦN 4B: Proxy /m3u8 cho VSMOV & Router chính
 export default {
-  async fetch(req) {
-    const url = new URL(req.url);
-    const path = url.pathname;
-    try {
-      if (req.method === "OPTIONS") return new Response(null, { headers: CORS_HEADERS });
-
-if (path === "/m3u8") {
-  const targetUrl = url.searchParams.get("u") || "";
-  if (!targetUrl) return new Response("Missing url", { status: 400, headers: CORS_HEADERS });
-
-  const customOrigin = url.searchParams.get("o");
-  const fetchHeaders = {
-    "User-Agent": API_HEADERS["User-Agent"],
-    "Accept": "*/*"
-  };
-
-  // Chỉ gắn Origin/Referer nếu có truyền tham số 'o'
-  if (customOrigin) {
-    fetchHeaders["Origin"] = customOrigin;
-    fetchHeaders["Referer"] = customOrigin.endsWith("/") ? customOrigin : customOrigin + "/";
-  }
-
-  const res = await fetch(targetUrl, { headers: fetchHeaders });
-
-  // Nếu nguồn gốc lỗi (403, 404, 500), trả về mã lỗi ngay để player không bị treo
-  if (!res.ok) {
-    return new Response(`Upstream error: ${res.status}`, { status: res.status, headers: CORS_HEADERS });
-  }
-
-  const contentType = res.headers.get("Content-Type") || "";
-  if (targetUrl.includes(".m3u8") || contentType.includes("mpegurl") || contentType.includes("x-mpegurl")) {
-    const m3u8Text = await res.text();
-    const baseUrl = targetUrl.substring(0, targetUrl.lastIndexOf("/") + 1);
-    const originUrl = new URL(targetUrl).origin;
-    const rawLines = m3u8Text.split("\n");
-    const cleanLines = [];
-
-    for (let i = 0; i < rawLines.length; i++) {
-      const trimmed = rawLines[i].trim();
-      if (!trimmed) continue;
-
-      if (trimmed.startsWith("#")) {
-        cleanLines.push(trimmed);
-        continue;
-      }
-
-      const absLine = trimmed.startsWith("http")
-        ? trimmed
-        : trimmed.startsWith("/")
-          ? originUrl + trimmed
-          : baseUrl + trimmed;
-
-      const oParam = customOrigin ? `&o=${encodeURIComponent(customOrigin)}` : "";
-      cleanLines.push(
-  (absLine.includes(".m3u8") || customOrigin)
-    ? `${url.origin}/m3u8?u=${encodeURIComponent(absLine)}${oParam}`
-    : absLine
-);
- }
-          return new Response(cleanLines.join("\n"), {
-          headers: {
-            "Content-Type": "application/vnd.apple.mpegurl",
-            "Access-Control-Allow-Origin": "*"
-          }
-        });
-      } // <-- THÊM LẠI DẤU '}' NÀY Ở DÒNG 899 (Để đóng khối if .m3u8)
-
-      return new Response(res.body, {
-        headers: {
-          "Content-Type": contentType || "video/mp2t",
-          "Access-Control-Allow-Origin": "*",
-          "Cache-Control": "public, max-age=86400"
-        }
-      });
-    } // <-- Giữ nguyên dấu '}' này ở dòng 907 (Để đóng khối if /m3u8)
-
-
-
-    const MANIFEST = getManifest(); // <-- THÊM DÒNG KHAI BÁO NÀY Ở DÒNG 905
-
-    if (path === "/" || path === "/manifest.json") {
-      const cleanManifest = {
-        ...MANIFEST,
-        catalogs: MANIFEST.catalogs.map(({ url, ...rest }) => rest)
-      };
-      return jsonResponse(cleanManifest);
+  async fetch(request) {
+    const MANIFEST = getManifest();
+    if (request.method === "OPTIONS") {
+      return new Response(null, { headers: CORS_HEADERS });
     }
 
+    const url = new URL(request.url);
+    const path = decodeURIComponent(url.pathname);
+
+    try {
+      if (path === "/m3u8") {
+        const targetUrl = url.searchParams.get("u") || "";
+        if (!targetUrl) return new Response("", { status: 400 });
+        const refOrigin = url.searchParams.get("o") || new URL(targetUrl).origin;
+        const res = await fetch(targetUrl, {
+          headers: {
+            "User-Agent": API_HEADERS["User-Agent"],
+            "Accept": "*/*",
+            "Origin": refOrigin
+          }
+        });
+        const contentType = res.headers.get("Content-Type") || "";
+        if (targetUrl.includes(".m3u8") || contentType.includes("mpegurl")) {
+          const m3u8Text = await res.text();
+          const baseUrl = targetUrl.substring(0, targetUrl.lastIndexOf("/") + 1);
+          const originUrl = new URL(targetUrl).origin;
+          
+          
+         const lines = m3u8Text.split("\n").map((line) => {
+            const trimmed = line.trim();
+            if (!trimmed || trimmed.startsWith("#")) return line;
+            const absLine = trimmed.startsWith("http")
+              ? trimmed
+              : trimmed.startsWith("/")
+                ? originUrl + trimmed
+                : baseUrl + trimmed;
+            return absLine.includes(".m3u8")
+              ? `${url.origin}/m3u8?u=${encodeURIComponent(absLine)}&o=${encodeURIComponent(refOrigin)}`
+              : absLine;
+          });
+
+          return new Response(lines.join("\n"), {
+            headers: {
+              "Content-Type": "application/vnd.apple.mpegurl",
+              "Access-Control-Allow-Origin": "*"
+            }
+          });
+        }
+        return new Response(res.body, {
+          headers: {
+            "Content-Type": "video/mp2t",
+            "Access-Control-Allow-Origin": "*",
+            "Cache-Control": "public, max-age=86400"
+          }
+        });
+      }
+
+      if (path === "/" || path === "/manifest.json") {
+        const cleanManifest = {
+          ...MANIFEST,
+          catalogs: MANIFEST.catalogs.map(({ url, ...rest }) => rest)
+        };
+        return jsonResponse(cleanManifest);
+      }
 
       if (path.startsWith("/catalog/")) {
         const parts = path.replace(".json", "").split("/");
