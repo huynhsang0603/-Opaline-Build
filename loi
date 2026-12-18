@@ -662,14 +662,7 @@ async function extractStreamsFromDetail(detail, sourceLabel, epTarget, workerOri
     }
 
   }
-  const hdrs = isVsmov ? { "User-Agent": API_HEADERS["User-Agent"], "Referer": originHdr + "/", "Origin": originHdr } : undefined;
-const streamItem = {
-  name: `${sourceLabel} - ${audioLabel} (${resTag})`,
-  url: isVsmov ? `${workerOrigin}/m3u8?u=${encodeURIComponent(finalUrl)}&o=${encodeURIComponent(originHdr)}` : finalUrl,
-  headers: hdrs,
-  behaviorHints: isVsmov ? { bingeGroup: groupTag, notWebReady: true, proxyHeaders: { request: hdrs } } : { bingeGroup: groupTag }
-};
-
+  
 
        const resolvedList = await Promise.all(
     matchedServers.map(async ({ serverName, targetEp, streamLink, embedUrl, customOrigin }) => {
@@ -864,12 +857,13 @@ export default {
         if (!targetUrl) return new Response("", { status: 400 });
         const refOrigin = url.searchParams.get("o") || new URL(targetUrl).origin;
         const res = await fetch(targetUrl, {
-          headers: {
-            "User-Agent": API_HEADERS["User-Agent"],
-            "Accept": "*/*",
-            "Origin": refOrigin
-          }
-        });
+  headers: {
+    "User-Agent": API_HEADERS["User-Agent"],
+    "Origin": refOrigin,
+    "Referer": refOrigin.endsWith("/") ? refOrigin : refOrigin + "/"
+  }
+});
+
         const contentType = res.headers.get("Content-Type") || "";
         if (targetUrl.includes(".m3u8") || contentType.includes("mpegurl")) {
           const m3u8Text = await res.text();
