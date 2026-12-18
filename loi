@@ -128,7 +128,8 @@ async function resolveHighestM3u8(masterUrl, customOrigin = "") {
   }
 }
 
-async function extractVsmovSubtitles(embedUrl) {
+async function extractVsmovSubtitles(embedUrl, workerOrigin = "") {
+
   if (!embedUrl || !embedUrl.startsWith("http")) return [];
   try {
     const originHost = new URL(embedUrl).origin;
@@ -162,11 +163,15 @@ async function extractVsmovSubtitles(embedUrl) {
         seen.add(subUrl);
         const isEng = /eng|_en/i.test(subUrl);
         const isChi = /chi|zh/i.test(subUrl);
-        subtitles.push({
-          id: `vsmov-sub-${subtitles.length + 1}`,
-          url: subUrl,
-          lang: isEng ? "eng" : isChi ? "zho" : "vie"
-        });
+        const finalSubUrl = workerOrigin
+  ? `${workerOrigin}/m3u8?u=${encodeURIComponent(subUrl)}&o=${encodeURIComponent(originHost)}`
+  : subUrl;
+subtitles.push({
+  id: `vsmov-sub-${subtitles.length + 1}`,
+  url: finalSubUrl,
+  lang: isEng ? "eng" : isChi ? "zho" : "vie"
+});
+
       }
     }
     return subtitles;
@@ -646,9 +651,17 @@ async function extractStreamsFromDetail(detail, sourceLabel, epTarget, workerOri
 
     if (!targetEp) continue;
 
+       
     let streamLink = targetEp.link_m3u8 || "";
     const embedUrl = targetEp.link_embed || "";
     let customOrigin = "";
+
+    if (isVsmov && embedUrl.includes("/video/")) {
+      streamLink = embedUrl.replace("/video/", "/stream/") + "/master.m3u8";
+      customOrigin = embedUrl.split("/video/")[0];
+    } else if (!streamLink && embedUrl.startsWith("http")) {
+      streamLink = embedUrl;
+    }
 
     if (!streamLink && embedUrl.includes("/video/")) {
       streamLink = embedUrl.replace("/video/", "/stream/") + "/master.m3u8";
@@ -891,13 +904,14 @@ export default {
             }
           });
         }
-        return new Response(res.body, {
-          headers: {
-            "Content-Type": "video/mp2t",
-            "Access-Control-Allow-Origin": "*",
-            "Cache-Control": "public, max-age=86400"
-          }
-        });
+        const isSub = /\.(vtt|srt)(\?|$)/i.test(targetUrl);
+return new Response(res.body, {
+  headers: {
+    "Content-Type": isSub ? "text/vtt; charset=utf-8" : "video/mp2t",
+    "Access-Control-Allow-Origin": "*"
+  }
+});
+
       }
 
       if (path === "/" || path === "/manifest.json") {
